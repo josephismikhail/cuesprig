@@ -19,6 +19,9 @@ let file = null;
 let objectUrl = null;
 let editingId = null;
 let postingBrandId = null;
+let collaborators = [];
+let collaboratorRender = 0;
+let instagramConnected = false;
 let thumbnail = null;
 let thumbnailRequest = 0;
 let saving = false;
@@ -516,11 +519,14 @@ function showError(message) { $('form-error').textContent = message; $('form-err
 function titleCounter() { $('title-count').textContent = `${$('post-title').value.length} / 100`; }
 function openComposer(date = dayKey(today), post = null, time = '17:00') {
   if (!activeBrandId) { showToast('Your workspace is still loading.'); return; }
+  collaborators = [...(post?.instagramCollaborators || [])];
   postingBrandId = post?.brandId || activeBrandId;
   renderPostingBrand();
   thumbnail = post?.thumbnail || null;
   renderThumbnail();
   $('capture-thumbnail').disabled = true;
+  $('collaborator-picker').hidden = true;
+  $('collaborator-error').textContent = '';
   $('post-form').reset(); clearPreview(); file = null;
   if (!restoringView) saveViewFile(null).catch(() => {});
   editingId = post?.id || null;
@@ -580,7 +586,7 @@ $('post-form').addEventListener('submit', async (event) => {
   if (!$('post-title').value.trim()) { showError('Give your video a title.'); $('post-title').focus(); return; }
   saving = true; $('save-post').disabled = true;
   const previous = posts.find(item => item.id === editingId);
-  const changes = { id: editingId || crypto.randomUUID(), brandId: postingBrandId, thumbnail, title: $('post-title').value.trim(), description: $('post-description').value, date: $('post-date').value, time: $('post-time').value, video: file };
+  const changes = { id: editingId || crypto.randomUUID(), brandId: postingBrandId, instagramCollaborators: [...collaborators], thumbnail, title: $('post-title').value.trim(), description: $('post-description').value, date: $('post-date').value, time: $('post-time').value, video: file };
   try {
     const post = previous ? await updatePost(previous.id, current => ({ ...current, ...changes })) : changes;
     if (!previous) await storePost(post);
@@ -666,7 +672,7 @@ function captureView() {
   saveViewState({ date: focusDate.toISOString(), view, fields,
     dialogs: [...document.querySelectorAll('dialog[open]')].map(dialog => dialog.id),
     popovers: [...document.querySelectorAll(':popover-open')].map(menu => menu.id),
-    postingBrandId, thumbnail, editingId, editingBrandId, brandPicture, dayPostsDate, dayPostsSelection, recordingPostId,
+    postingBrandId, collaborators, collaboratorPickerOpen: !$('collaborator-picker').hidden, thumbnail, editingId, editingBrandId, brandPicture, dayPostsDate, dayPostsSelection, recordingPostId,
     photo: $('enlarged-brand-photo').getAttribute('src'), photoAlt: $('enlarged-brand-photo').alt,
     weekScroll: $('week-scroll').scrollTop,
     scroll: [...document.querySelectorAll('dialog[open]')].map(dialog => [dialog.id, dialog.scrollTop]),
@@ -682,6 +688,8 @@ async function restoreView() {
     const savedFile = await readViewFile().catch(() => null);
     if (savedFile) attachFile(savedFile);
     postingBrandId = brands.some(brand => brand.id === savedView.postingBrandId) ? savedView.postingBrandId : postingBrandId;
+    collaborators = savedView.collaborators || [];
+    $('collaborator-picker').hidden = !savedView.collaboratorPickerOpen;
     renderPostingBrand();
     thumbnail = savedView.thumbnail || null; renderThumbnail();
   }
@@ -804,6 +812,7 @@ window.addEventListener('focus', refreshOpenConnections);
 if (globalThis.chrome?.runtime?.id) {
   chrome.tabs.onRemoved.addListener(refreshOpenConnections);
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[connectionKey(postingBrandId, 'instagram')]) renderCollaborators();
     if (area === 'local' && Object.keys(changes).some(key => key.startsWith(`connection:${editingBrandId}:`))) {
       refreshOpenConnections();
     }
@@ -819,8 +828,11 @@ function renderPostingBrand() {
   select.value = brand.id;
   select.hidden = brands.length < 2;
   $('composer-brand').hidden = brands.length > 1;
+  renderCollaborators();
 }
 $('composer-brand-select').addEventListener('change', () => {
+  collaborators = [];
+  $('collaborator-input').value = '';
   postingBrandId = $('composer-brand-select').value;
   renderPostingBrand();
 });
@@ -867,3 +879,49 @@ $('capture-thumbnail').addEventListener('click', () => {
     thumbnail = canvas.toDataURL('image/jpeg', .9); renderThumbnail(); captureView();
   } catch { showError('Could not capture this frame. Try uploading a thumbnail.'); }
 });
+
+function collaboratorHistory() {
+  try {
+    const values = JSON.parse(localStorage.getItem(`cuesprig:collaborators:${postingBrandId}`) || '[]');
+    return Array.isArray(values) ? values.filter(value => typeof value === 'string').slice(0, 50) : [];
+  } catch { return []; }
+}
+async function renderCollaborators() {
+  const request = ++collaboratorRender;
+  const brandId = postingBrandId;
+  const key = connectionKey(brandId, 'instagram');
+  const connection = globalThis.chrome?.runtime?.id ? (await chrome.storage.local.get(key).catch(() => ({})))[key] : null;
+  if (request !== collaboratorRender || brandId !== postingBrandId) return;
+  instagramConnected = connection?.state === 'connected' && Boolean(connection.account);
+  $('instagram-collaborators').hidden = !instagramConnected;
+  const selected = $('collaborator-selected'); selected.replaceChildren();
+  for (const username of collaborators) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'collaborator-chip';
+    button.textContent = `@${username} ×`; button.setAttribute('aria-label', `Remove collaborator @${username}`);
+    button.onclick = () => { collaborators = collaborators.filter(item => item !== username); renderCollaborators(); captureView(); };
+    selected.append(button);
+  }
+  const recent = $('collaborator-recent'); recent.replaceChildren();
+  const query = $('collaborator-input').value.trim().replace(/^@/, '').toLowerCase();
+  for (const username of collaboratorHistory().filter(item => !collaborators.includes(item) && item.includes(query))) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'collaborator-chip';
+    button.textContent = `@${username}`; button.setAttribute('aria-label', `Add collaborator @${username}`);
+    button.onclick = () => addCollaborator(username); recent.append(button);
+  }
+}
+function addCollaborator(value) {
+  if (!instagramConnected) return;
+  const username = value.trim().replace(/^@/, '').toLowerCase();
+  if (!/^[a-z0-9_](?:[a-z0-9_.]{0,28}[a-z0-9_])?$/.test(username) || username.includes('..')) {
+    $('collaborator-error').textContent = 'Enter an Instagram username, not a profile link.'; return;
+  }
+  $('collaborator-error').textContent = '';
+  if (!collaborators.includes(username)) collaborators.push(username);
+  try { localStorage.setItem(`cuesprig:collaborators:${postingBrandId}`, JSON.stringify([username, ...collaboratorHistory().filter(item => item !== username)].slice(0, 50))); }
+  catch { showToast('Could not remember this username on this device.'); }
+  $('collaborator-input').value = ''; renderCollaborators(); captureView();
+}
+$('add-collaborator').onclick = () => { $('collaborator-picker').hidden = !$('collaborator-picker').hidden; if (!$('collaborator-picker').hidden) $('collaborator-input').focus(); };
+$('confirm-collaborator').onclick = () => addCollaborator($('collaborator-input').value);
+$('collaborator-input').addEventListener('input', renderCollaborators);
+$('collaborator-input').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); addCollaborator(event.target.value); } });

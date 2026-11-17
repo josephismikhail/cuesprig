@@ -139,3 +139,7 @@ This release is under active development. Remaining work includes live browser v
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for pull requests, tests, and repository maintenance. Keep account identifiers, private media, and exports out of issue reports and commits.
+
+### Instagram collaborators
+
+When the posting brand has Instagram connected, the post editor shows **Add collaborator** beside the Instagram logo. Enter a username or click a previously used username. Recent usernames are remembered on this device separately for each brand; selected collaborators are saved with the post and included in calendar backups. Switching the posting brand clears the selection. These are planning selections: Cuesprig does not send collaboration invitations automatically. Confirm invitations in Instagram before publishing.
