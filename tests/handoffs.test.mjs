@@ -25,11 +25,11 @@ function browserFixture() {
 test('preparing another platform preserves the existing tab handoff', async () => {
   const browser = browserFixture();
   await Promise.all([
-    prepareHandoff(browser, 'first', 'youtube', 'https://studio.youtube.com/'),
-    prepareHandoff(browser, 'second', 'tiktok', 'https://www.tiktok.com/tiktokstudio/upload'),
+    prepareHandoff(browser, 'first', 'youtube', 'https://studio.youtube.com/', { brandId: 'brand-a' }),
+    prepareHandoff(browser, 'second', 'tiktok', 'https://www.tiktok.com/tiktokstudio/upload', { brandId: 'brand-b' }),
   ]);
-  assert.deepEqual(await readHandoff(browser, 1), { id: 'first', platform: 'youtube', tabId: 1 });
-  assert.deepEqual(await readHandoff(browser, 2), { id: 'second', platform: 'tiktok', tabId: 2 });
+  assert.deepEqual(await readHandoff(browser, 1), { id: 'first', platform: 'youtube', tabId: 1, brandId: 'brand-a' });
+  assert.deepEqual(await readHandoff(browser, 2), { id: 'second', platform: 'tiktok', tabId: 2, brandId: 'brand-b' });
   assert.equal(await readHandoff(browser, 3), undefined);
   await browser.storage.session.remove(handoffKey(1));
   assert.equal(await readHandoff(browser, 1), undefined);

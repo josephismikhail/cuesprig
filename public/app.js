@@ -1,4 +1,5 @@
 import { openConnection, checkConnection, connectionKey } from './connections.js';
+import { isolated, linkedAccount, sessionKey, brandAction } from './brand-sessions.js';
 import { readViewState, saveViewState, saveViewFile, readViewFile } from './view-state.js';
 import { downloadVideo } from './download-video.js';
 import { prepareHandoff } from './handoffs.js';
@@ -236,6 +237,58 @@ function postCard(post) {
   return card;
 }
 
+function brandControls(post, platform, name) {
+  const row = document.createElement('div'); row.className = 'platform-actions';
+  const key = sessionKey(post.brandId, platform);
+  const link = connectionKey(post.brandId, platform);
+  row.dataset.brandWindow = key;
+  const status = document.createElement('span'); status.setAttribute('role', 'status');
+  let pending = false;
+  function button(action, label) {
+    const item = document.createElement('button');
+    item.type = 'button'; item.className = 'today-button'; item.textContent = label;
+    item.onclick = async () => {
+      if (pending) return;
+      pending = true;
+      for (const control of row.querySelectorAll('button')) control.disabled = true;
+      status.textContent = 'Opening ' + name + '…';
+      let problem;
+      try { await brandAction(action, post.brandId, platform, post.id); }
+      catch (error) { problem = error.message; }
+      finally {
+        pending = false;
+        await row.refresh();
+        if (problem) status.textContent = problem;
+      }
+    };
+    row.append(item);
+    return item;
+  }
+  const prepare = button('prepare', 'Prepare for ' + name);
+  const send = button('send', 'Send to ' + name);
+  const focus = button('focus', 'Open ' + name);
+  const fill = button('fill', 'Fill text');
+  row.append(status);
+  row.hidden = true;
+  let version = 0;
+  row.refresh = async () => {
+    const render = ++version;
+    const [links, windows] = await Promise.all([chrome.storage.local.get(link), chrome.storage.session.get(key)]);
+    if (version !== render) return;
+    const account = linkedAccount(links[link]);
+    const current = windows[key];
+    const here = current?.id === post.id;
+    row.hidden = !account;
+    prepare.hidden = here;
+    focus.hidden = fill.hidden = !here;
+    send.hidden = !post.video || Boolean(post.schedules?.[platform]) || Boolean(here && current.transferred);
+    for (const control of row.querySelectorAll('button')) control.disabled = pending || Boolean(current?.running);
+    status.textContent = (here && current.message) || account?.name || '';
+  };
+  row.refresh();
+  return row;
+}
+
 function backgroundUploadControls(id, platform, name, url) {
   const row = document.createElement('div'); row.className = 'platform-actions';
   row.dataset.uploadJob = `send:${id}:${platform}`;
@@ -275,6 +328,12 @@ function backgroundUploadControls(id, platform, name, url) {
 
 if (globalThis.chrome?.runtime?.id) {
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (isolated) {
+      for (const row of document.querySelectorAll('[data-brand-window]')) {
+        if (changes[row.dataset.brandWindow] || area === 'local') row.refresh();
+      }
+      return;
+    }
     if (area !== 'session') return;
     for (const row of document.querySelectorAll('[data-upload-job]')) {
       const change = changes[row.dataset.uploadJob];
@@ -316,10 +375,14 @@ function openDayPosts(date, selectedId = null) {
     }
     if (globalThis.chrome?.runtime?.id) {
       for (const [platform, { name, url }] of Object.entries(platforms)) {
+        if (isolated) {
+          content.append(brandControls(original, platform, name));
+          continue;
+        }
         const prepare = document.createElement('button'); prepare.className = 'today-button'; prepare.textContent = `Prepare for ${name}`;
         prepare.addEventListener('click', async () => {
           try {
-            await prepareHandoff(chrome, post.id, platform, url);
+            await prepareHandoff(chrome, post.id, platform, url, { brandId: post.brandId });
           } catch { showToast('Could not open the platform. Try again.'); }
         });
         actions.append(prepare);
@@ -739,18 +802,22 @@ async function renderConnections() {
   const brandId = editingBrandId;
   const render = ++connectionRender;
   const canConnect = Boolean(browser?.runtime?.id);
-  $('brand-connect-note').textContent = canConnect && !brandId
+  $('brand-connect-note').textContent = isolated
+    ? (brandId ? '' : 'Connecting saves this brand. ') + 'Use this brand’s separate Chrome window to sign in, then return here to check the account.'
+    : canConnect && !brandId
     ? 'Connecting saves this brand first. Then sign in and check the account.'
     : 'Sign in, then check the account to link it to this brand.';
   await Promise.all(Object.keys(platforms).map(async platform => {
     const key = connectionKey(brandId, platform);
     const connection = canConnect && brandId ? (await browser.storage.local.get(key))[key] : null;
-    const linked = connection?.state === 'connected' && connection.account;
-    const tab = !linked && Number.isInteger(connection?.tabId)
+    const linked = linkedAccount(connection);
+    const windowKey = sessionKey(brandId, platform);
+    const opened = isolated && brandId ? (await browser.storage.session.get(windowKey))[windowKey] : null;
+    const tab = !isolated && !linked && Number.isInteger(connection?.tabId)
       ? await browser.tabs.get(connection.tabId).catch(() => null) : null;
     if (render !== connectionRender || brandId !== editingBrandId) return;
-    const detected = tab && connection.state === 'detected' && connection.account;
-    const action = linked ? 'disconnect' : detected ? 'confirm' : tab ? 'check' : 'connect';
+    const detected = isolated ? opened?.candidate : tab && connection.state === 'detected' && connection.account;
+    const action = linked ? 'disconnect' : detected ? 'confirm' : tab || opened?.linking ? 'check' : 'connect';
     for (const name of ['connect', 'check', 'confirm', 'disconnect']) {
       const button = document.querySelector(`[data-${name}="${platform}"]`);
       button.hidden = name !== action;
@@ -759,7 +826,8 @@ async function renderConnections() {
     $('account-status-' + platform).textContent = !canConnect ? 'Open the Chrome extension to connect'
       : linked ? `${linked.name} · Linked`
       : detected ? `${detected.name} · Confirm this account`
-      : tab ? 'Finish signing in, then check your account' : 'Not connected';
+      : tab || opened?.linking ? 'Finish signing in, then check your account'
+      : connection?.account ? connection.account.name + ' · Sign in again' : 'Not connected';
   }));
 }
 for (const button of document.querySelectorAll('[data-connect], [data-check], [data-confirm], [data-disconnect]')) {
@@ -776,7 +844,16 @@ for (const button of document.querySelectorAll('[data-connect], [data-check], [d
     button.disabled = true;
     try {
       const key = connectionKey(brandId, platform);
-      if (button.dataset.connect || button.dataset.check) {
+      if (isolated) {
+        if (newBrand) {
+          await persistBrand(newBrand);
+          brandId = editingBrandId = newBrand.id;
+          $('brand-editor-title').textContent = 'Edit brand';
+          $('save-brand').textContent = 'Save brand';
+        }
+        const action = ['connect','check','confirm','disconnect'].find(name => button.dataset[name]);
+        await brandAction(action, brandId, platform);
+      } else if (button.dataset.connect || button.dataset.check) {
         if (button.dataset.connect) {
           const origins = [new URL(platforms[platform].url).origin + '/*'];
           if (!await chrome.permissions.request({ origins })) throw new Error('Allow platform access to connect this account.');
@@ -812,6 +889,9 @@ window.addEventListener('focus', refreshOpenConnections);
 if (globalThis.chrome?.runtime?.id) {
   chrome.tabs.onRemoved.addListener(refreshOpenConnections);
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (isolated && area === 'session' && Object.keys(changes).some(key => key.startsWith('brand-window:' + editingBrandId + ':'))) {
+      refreshOpenConnections();
+    }
     if (area === 'local' && changes[connectionKey(postingBrandId, 'instagram')]) renderCollaborators();
     if (area === 'local' && Object.keys(changes).some(key => key.startsWith(`connection:${editingBrandId}:`))) {
       refreshOpenConnections();
@@ -892,7 +972,7 @@ async function renderCollaborators() {
   const key = connectionKey(brandId, 'instagram');
   const connection = globalThis.chrome?.runtime?.id ? (await chrome.storage.local.get(key).catch(() => ({})))[key] : null;
   if (request !== collaboratorRender || brandId !== postingBrandId) return;
-  instagramConnected = connection?.state === 'connected' && Boolean(connection.account);
+  instagramConnected = Boolean(linkedAccount(connection));
   $('instagram-collaborators').hidden = !instagramConnected;
   const selected = $('collaborator-selected'); selected.replaceChildren();
   for (const username of collaborators) {

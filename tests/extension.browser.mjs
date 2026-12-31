@@ -154,7 +154,11 @@ test('upload helpers attach intact bytes and fill the editor without submitting'
   const browser = await chromium.launch({ channel: 'chromium' });
   t.after(() => browser.close());
   const page = await browser.newPage();
+  const editorUrl = 'https://studio.youtube.com/channel/UCexample';
+  await page.route(editorUrl, route => route.fulfill({ contentType: 'text/html', body: '' }));
+  await page.goto(editorUrl);
   await page.setContent(`
+    <div id="entity-name">Test Channel</div>
     <form>
       <input type="file" accept="image/*" id="thumbnail">
       <input type="file" accept="video/*" id="video">
@@ -170,19 +174,32 @@ test('upload helpers attach intact bytes and fill the editor without submitting'
     document.querySelector('#video').addEventListener('change', () => { document.body.dataset.changed = 'yes'; });
   });
   const { initializeVideoTransfer, receiveVideoChunk, finishVideoTransfer, fillTextFields } = await import('../dist/cuesprig/platforms.js');
+  const { detectAccount } = await import('../public/connections.js');
+  const identity = { platform: 'youtube', accountId: 'UCexample' };
+  await page.evaluate(`(${detectAccount})('youtube', true)`);
   assert.equal(await page.evaluate(initializeVideoTransfer), true);
   for (const chunk of ['example ', 'video']) await page.evaluate(receiveVideoChunk, Buffer.from(chunk).toString('base64'));
-  await page.evaluate(finishVideoTransfer, { name: 'example.mp4', type: 'video/mp4' });
+  assert.equal(await page.evaluate(finishVideoTransfer, { ...identity, name: 'example.mp4', type: 'video/mp4' }), true);
   assert.deepEqual(await page.locator('#video').evaluate(async input => {
     const file = input.files[0];
     return { name: file.name, type: file.type, bytes: await file.text() };
   }), { name: 'example.mp4', type: 'video/mp4', bytes: 'example video' });
   assert.equal(await page.locator('#thumbnail').evaluate(input => input.files.length), 0);
-  assert.deepEqual(await page.evaluate(fillTextFields, { title: 'Example title', description: 'Example description', platform: 'youtube' }), ['title', 'description']);
+  assert.deepEqual(await page.evaluate(fillTextFields, { ...identity, title: 'Example title', description: 'Example description' }), ['title', 'description']);
   assert.equal(await page.locator('#title-textarea').textContent(), 'Example title');
   assert.equal(await page.locator('#description-textarea').textContent(), 'Example description');
   assert.equal(await page.locator('body').getAttribute('data-changed'), 'yes');
   assert.equal(await page.locator('body').getAttribute('data-submitted'), null);
+  // Same-document account switches must stop even the last, synchronous
+  // assignment after the extension has already checked and staged the bytes.
+  await page.evaluate(initializeVideoTransfer);
+  await page.evaluate(receiveVideoChunk, Buffer.from('do not attach').toString('base64'));
+  await page.evaluate(() => history.replaceState(null, '', '/channel/UCother'));
+  assert.equal(await page.evaluate(finishVideoTransfer, { ...identity, name: 'wrong.mp4', type: 'video/mp4' }), false);
+  assert.equal(await page.locator('#video').evaluate(input => input.files[0].name), 'example.mp4');
+  assert.equal(await page.evaluate(fillTextFields, { ...identity, title: 'Wrong title', description: 'Wrong caption' }), false);
+  assert.equal(await page.locator('#title-textarea').textContent(), 'Example title');
+  assert.equal(await page.evaluate(() => Boolean(globalThis.cuesprigUpload)), false);
 });
 
 test('background send transfers a video while the calendar stays active', { timeout: 30000 }, async () => {
@@ -203,14 +220,18 @@ test('background send transfers a video while the calendar stays active', { time
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker', { timeout: 10000 });
     const origin = new URL('.', worker.url()).href;
     const editorUrl = 'https://studio.youtube.com/';
-    await context.route(editorUrl, route => route.fulfill({
+    await context.route('https://studio.youtube.com/**', route => route.fulfill({
       contentType: 'text/html',
-      body: '<input type="file" accept="video/*"><div id="title-textarea"><div id="textbox" contenteditable="true"></div></div>',
+      body: `<h1 id="entity-name">Test Channel</h1><script>history.replaceState(null, '', '/channel/UCexample')</script>
+        <input type="file" accept="video/*"><div id="title-textarea"><div id="textbox" contenteditable="true"></div></div>`,
     }));
     const popup = await context.newPage();
     await popup.goto(new URL('app/index.html', origin).href);
     await popup.evaluate(async () => {
       const { storePost } = await import('/app/storage.js');
+      await chrome.storage.local.set({
+        'connection:default:youtube': { state: 'connected', account: { id: 'UCexample', name: 'Test Channel' } },
+      });
       const now = new Date();
       const date = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
       await storePost({
@@ -228,7 +249,7 @@ test('background send transfers a video while the calendar stays active', { time
     assert.ok(tab);
     assert.equal(tab.active, false);
     assert.equal(await worker.evaluate(async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0].url.endsWith('/app/index.html')), true);
-    const editor = context.pages().find(page => page.url() === editorUrl);
+    const editor = context.pages().find(page => page.url() === editorUrl + 'channel/UCexample');
     assert.ok(editor);
     assert.equal(await editor.locator('input[type=file]').evaluate(input => input.files[0].size), 300000);
     assert.equal(await editor.locator('#textbox').textContent(), 'Fixture title');
@@ -249,6 +270,47 @@ test('background send transfers a video while the calendar stays active', { time
     await popup.getByRole('button', { name: 'Fill title and description' }).click();
     await popup.getByText(/Filled title/).waitFor();
     assert.equal(await editor.locator('#textbox').textContent(), 'Fixture title');
+
+    // Reuse the same tab and document. Changing the active channel, removing
+    // the proof of identity or switching to an isolated link must block writes.
+    await editor.evaluate(() => {
+      document.querySelector('input').value = '';
+      document.querySelector('#textbox').textContent = '';
+      history.replaceState(null, '', '/channel/UCother');
+    });
+    await popup.getByRole('button', { name: 'Insert video', exact: true }).click();
+    await popup.getByText(/Switch to this brand’s linked YouTube account/).waitFor();
+    await editor.evaluate(() => history.replaceState(null, '', '/'));
+    await popup.getByRole('button', { name: 'Fill title and description' }).click();
+    await popup.getByText(/Could not verify the active YouTube account/).waitFor();
+    await editor.evaluate(() => history.replaceState(null, '', '/channel/UCexample'));
+    await popup.evaluate(() => chrome.storage.local.set({
+      'connection:default:youtube': { state: 'connected', isolated: true, account: { id: 'UCexample' } },
+    }));
+    await popup.getByRole('button', { name: 'Insert video', exact: true }).click();
+    await popup.getByText(/separate browser session/).waitFor();
+    await popup.evaluate(() => chrome.storage.local.remove('connection:default:youtube'));
+    await popup.getByRole('button', { name: 'Fill title and description' }).click();
+    await popup.getByText(/Connect YouTube to this brand/).waitFor();
+
+    // A post can move brands while a large file is still being staged.
+    const error = await popup.evaluate(async tabId => {
+      const { readWorkspace, storeBrand, updatePost } = await import('/app/storage.js');
+      const { verifiedTransfer } = await import('/verify-transfer.js');
+      const { transferVideo } = await import('/transfer-video.js');
+      await chrome.storage.local.set({ 'connection:default:youtube': { state: 'connected', account: { id: 'UCexample' } } });
+      await storeBrand({ id: 'other-brand', name: 'Another brand' });
+      const [post] = (await readWorkspace()).posts;
+      const destination = verifiedTransfer(chrome, post, 'youtube', tabId);
+      try {
+        await transferVideo(destination, post.video, async progress => {
+          if (progress === 100) await updatePost(post.id, saved => ({ ...saved, brandId: 'other-brand' }));
+        });
+      } catch (error) { return error.message; }
+    }, tab.id);
+    assert.match(error, /post or destination changed/);
+    assert.equal(await editor.locator('input').evaluate(input => input.files.length), 0);
+    assert.equal(await editor.locator('#textbox').textContent(), '');
   } finally {
     await context?.close();
     await rm(directory, { recursive: true, force: true });

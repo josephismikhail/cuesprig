@@ -26,17 +26,19 @@ export function receiveVideoChunk(chunk) {
   globalThis.cuesprigUpload.chunks.push(Uint8Array.from(atob(chunk), character => character.charCodeAt(0)));
 }
 
-export function finishVideoTransfer({ name, type }) {
+export function finishVideoTransfer({ name, type, platform, accountId }) {
   const upload = globalThis.cuesprigUpload;
   if (!upload?.input.isConnected) throw new Error('Upload dialog closed. Try again.');
   const transfer = new DataTransfer();
   transfer.items.add(new File(upload.chunks, name, { type }));
-  upload.input.files = transfer.files;
   delete globalThis.cuesprigUpload;
+  if (!accountId || globalThis.cuesprigDetectAccount?.(platform)?.id !== accountId) return false;
+  upload.input.files = transfer.files;
   upload.input.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
 }
 
-export function fillTextFields({ title, description, platform }) {
+export function fillTextFields({ title, description, platform, accountId }) {
   const selectors = platform === 'youtube'
     ? ['#title-textarea #textbox', '#description-textarea #textbox']
     : platform === 'tiktok'
@@ -49,6 +51,7 @@ export function fillTextFields({ title, description, platform }) {
     if (!element) continue;
     const value = index === 0 ? title : description;
     element.focus();
+    if (!accountId || globalThis.cuesprigDetectAccount?.(platform)?.id !== accountId) return false;
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
       const prototype = element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
       Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, value);

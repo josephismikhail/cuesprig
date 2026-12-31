@@ -38,6 +38,30 @@ function database() {
   return databasePromise;
 }
 
+// Recheck the destination of an in-flight upload without reading every draft.
+export async function readPostBrand(id) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(['posts', 'brands']);
+    const post = transaction.objectStore('posts').get(id);
+    let brand;
+    post.onsuccess = () => {
+      if (post.result?.brandId) brand = transaction.objectStore('brands').getKey(post.result.brandId);
+    };
+    transaction.oncomplete = () => resolve(brand?.result);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+export async function readRecord(store, id) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(store).objectStore(store).get(id);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
 export async function readWorkspace() {
   const db = await database();
   return new Promise((resolve, reject) => {

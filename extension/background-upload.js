@@ -1,7 +1,8 @@
 import { readWorkspace } from './app/storage.js';
 import { prepareHandoff } from './app/handoffs.js';
 import { platforms } from './app/schedules.js';
-import { isPlatformUrl, fillTextFields } from './platforms.js';
+import { isPlatformUrl } from './platforms.js';
+import { linkedAccountId, verifiedTransfer } from './verify-transfer.js';
 import { transferVideo } from './transfer-video.js';
 
 export const jobKey = (id, platform) => `send:${id}:${platform}`;
@@ -23,8 +24,9 @@ export async function startBackgroundUpload(browser, id, platform) {
     const { posts } = await readWorkspace();
     const post = posts.find(item => item.id === id);
     if (!post?.video?.size) throw new Error('Attach a video before sending.');
+    const accountId = await linkedAccountId(browser, post.brandId, platform);
     await update('running', `Opening ${name} in the background…`);
-    tab = await prepareHandoff(browser, id, platform, 'about:blank', { activate: false });
+    tab = await prepareHandoff(browser, id, platform, 'about:blank', { activate: false, brandId: post.brandId });
     await update('running', `Opening ${name} in the background…`);
     await browser.tabs.update(tab.id, { url });
     const deadline = Date.now() + 15000;
@@ -50,12 +52,9 @@ export async function startBackgroundUpload(browser, id, platform) {
       await update('review', `${name} needs sign-in or an open upload editor.`);
       return;
     }
-    const inject = async (func, ...args) => {
-      const [result] = await browser.scripting.executeScript({ target: { tabId: tab.id, documentIds: [documentId] }, func, args });
-      return result?.result;
-    };
-    await transferVideo(inject, post.video, percent => update('running', `Sending video to ${name} · ${percent}%`));
-    const fields = await inject(fillTextFields, { title: post.title, description: post.description, platform });
+    const destination = verifiedTransfer(browser, post, platform, tab.id, { accountId, documentId });
+    await transferVideo(destination, post.video, percent => update('running', `Sending video to ${name} · ${percent}%`));
+    const fields = await destination.fillText();
     await update('review', fields?.length
       ? `Video handed to ${name}. Check the upload and finish scheduling there.`
       : `Video handed to ${name}. Finish editing and scheduling there.`);

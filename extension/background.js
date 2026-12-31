@@ -3,6 +3,10 @@ import { readWorkspace } from './app/storage.js';
 import { startBackgroundUpload, jobKey } from './background-upload.js';
 import { readHandoff } from './app/handoffs.js';
 import { handoffKey } from './app/handoffs.js';
+import { isolated } from './app/brand-sessions.js';
+import { brandRouter } from './brand-router.js';
+
+const route = isolated ? brandRouter(chrome) : null;
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   if (reason === 'install') chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') });
@@ -20,12 +24,17 @@ chrome.tabs.onRemoved.addListener(async tabId => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message?.type === 'cuesprig:account-guide' && sender.id === chrome.runtime.id && sender.frameId === 0) {
+  if (!isolated && message?.type === 'cuesprig:account-guide' && sender.id === chrome.runtime.id && sender.frameId === 0) {
     runAccountGuide(message, sender).then(respond, error => respond({ error: error.message }));
     return true;
   }
   if (sender.id !== chrome.runtime.id ||
       sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('app/index.html')) return;
+  if (isolated) {
+    if (message?.type !== 'cuesprig:brand') return;
+    route(message).then(() => respond({ ok: true }), error => respond({ error: error.message }));
+    return true;
+  }
   if (message?.type !== 'cuesprig:send') return;
   startBackgroundUpload(chrome, message.id, message.platform).then(
     () => respond({ ok: true }),
@@ -35,7 +44,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
-  if (change.status !== 'complete') return;
+  if (isolated || change.status !== 'complete') return;
   const key = guideKey(tabId);
   const guide = (await chrome.storage.session.get(key))[key];
   if (!guide || !isConnectionPage(guide.platform, tab.url)) return;
