@@ -50,6 +50,31 @@ try {
     & $installer @setup -ArchivePath $ArchivePath -NoLaunch
     if (Test-Path -LiteralPath $stale) { throw 'Update left stale files.' }
 
+    # Exercise the README download path without touching GitHub or the registry.
+    & {
+        $payload = $ArchivePath
+        $published = ($original | ConvertFrom-Json).version
+        $tag = 'v' + $published
+        function Invoke-RestMethod {
+            param($Uri)
+            if ($Uri -ne 'https://api.github.com/repos/josephismikhail/cuesprig/releases/latest') { throw 'Expected latest stable release.' }
+            return @{ tag_name = $tag }
+        }
+        function Invoke-WebRequest {
+            param([switch]$UseBasicParsing, $Uri, $OutFile)
+            $url = "https://github.com/josephismikhail/cuesprig/releases/download/v$published/cuesprig-chrome-$published.zip"
+            if ($Uri -eq $url) { Copy-Item -LiteralPath $payload -Destination $OutFile }
+            elseif ($Uri -eq "$url.sha256") { Copy-Item -LiteralPath "$payload.sha256" -Destination $OutFile }
+            else { throw 'Unexpected Windows release URL.' }
+        }
+        & $installer @setup -NoLaunch
+        $tag = 'v0.2.1'
+        try {
+            & $installer @setup -NoLaunch
+            throw 'An old release must not replace the installed helper.'
+        } catch { if ($_.Exception.Message -notmatch 'older release') { throw } }
+    }
+
     $corrupt = Join-Path $root 'invalid.zip'
     Set-Content -LiteralPath $corrupt -Value 'Invalid archive'
     Copy-Item -LiteralPath "$ArchivePath.sha256" -Destination "$corrupt.sha256"

@@ -128,6 +128,10 @@ try {
         $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases/latest"
         if ($release.tag_name -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unexpected release version.' }
         $version = $release.tag_name.Substring(1)
+        if ([version]$version -lt [version]'0.3.0' -or
+            ($updating -and [version]$version -lt [version]$current.version)) {
+            throw 'GitHub is returning an older release. Please retry after the latest version is available.'
+        }
         $name = "cuesprig-chrome-$version.zip"
         $url = "https://github.com/$repository/releases/download/$($release.tag_name)/$name"
         $ArchivePath = Join-Path $scratch $name
@@ -152,6 +156,7 @@ try {
 
     # Older releases and browser-only builds have no native companion.
     $native = $manifest.permissions -contains 'nativeMessaging'
+    if ($version -and -not $native) { throw 'The latest Windows release is missing brand session support.' }
     if ($native) {
         $hostName = 'com.cuesprig.sessions'
         $hostFile = 'native\cuesprig-host.exe'

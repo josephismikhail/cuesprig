@@ -15,13 +15,15 @@ Copy this line into Windows Terminal, PowerShell, or Command Prompt:
 powershell.exe -NoProfile -STA -Command "Invoke-Expression (Invoke-RestMethod 'https://raw.githubusercontent.com/josephismikhail/cuesprig/main/install.ps1')"
 ```
 
-Choose the Chrome profile where you want your calendar and click **Continue**. The [installer](install.ps1) downloads and verifies the latest release, copies its folder path, and opens Extensions in that profile. Starting with v0.3.0 it also registers a small, on-demand Windows helper for this extension. No admin access, separate browser download, developer account or subscription is needed.
+Use the same command for first-time setup and updates. Choose the Chrome profile where you want your calendar and click **Continue**. The [installer](install.ps1) downloads the [latest stable release](https://github.com/josephismikhail/cuesprig/releases/latest), verifies the Windows ZIP, registers the on-demand helper, and opens Extensions in that profile. No admin access, separate browser download, developer account or subscription is needed.
+
+**Updating?** Click **Reload** on the Cuesprig card. If you’re upgrading from 0.2.x, reconnect each account once in its new brand window.
+
+**First time?** Setup copies the extension folder path for you.
 
 1. In the Chrome tab that opens, turn on **Developer mode** and click **Load unpacked**.
 2. In the folder picker, press **Alt+D**, paste the copied path, press **Enter**, then click **Select Folder**.
 3. In Cuesprig’s welcome tab, click **Open calendar**. You can pin the extension later from Chrome’s Extensions menu.
-
-To update, run the same command and click **Reload** on the Cuesprig card in Chrome.
 
 For offline setup, extract the entire `cuesprig-setup-*.zip` from Releases and double-click **Install Cuesprig.cmd**. The same profile picker and Chrome steps apply.
 

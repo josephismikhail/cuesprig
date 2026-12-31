@@ -57,7 +57,12 @@ function fixture() {
   }
   const route = brandRouter({ storage: { local: area(local), session: area(session) } }, {
     connect,
-    record: async (store, id) => structuredClone(records[store][id]),
+    // Node 22's structuredClone turns File into Blob and loses its filename.
+    // Copy each record while keeping the immutable File, as in browser storage.
+    record: async (store, id) => {
+      const record = records[store][id];
+      return record && { ...record };
+    },
     brandOf: async id => records.posts[id]?.brandId,
   });
   const act = (action, brandId = 'first', id = brandId) => route({ action, brandId, id, platform: 'youtube' });
