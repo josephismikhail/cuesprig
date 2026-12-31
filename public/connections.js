@@ -1,5 +1,8 @@
 // Runs in the platform tab. Read only account controls, never cookies or tokens.
-export function detectAccount(platform) {
+export function detectAccount(platform, installGuard = false) {
+  // A transfer can recheck synchronously in the same isolated world just before
+  // touching the site's editor, without another extension messaging round trip.
+  if (installGuard) globalThis.cuesprigDetectAccount = detectAccount;
   const text = element => element?.textContent?.trim();
   const image = element => element?.querySelector('img')?.src;
   if (platform === 'youtube') {

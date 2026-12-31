@@ -3,10 +3,31 @@ param(
     [string]$ArchivePath,
     [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Cuesprig\extension'),
     [string]$ChromeProfile,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    # Installer tests replace only this final OS write with a temporary file.
+    [Parameter(DontShow)][scriptblock]$SetNativeRegistration = {
+        param($RegistryKey, $HostManifest)
+        [Microsoft.Win32.Registry]::SetValue($RegistryKey, '', $HostManifest, [Microsoft.Win32.RegistryValueKind]::String)
+    }
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Get-CuesprigExtensionId {
+    param([string]$Directory)
+    # Chrome hashes the unpacked directory's UTF-16LE bytes on Windows.
+    if ($Directory -match '^[a-z]:') {
+        $Directory = $Directory.Substring(0, 1).ToUpperInvariant() + $Directory.Substring(1)
+    }
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { $digest = $hasher.ComputeHash([Text.Encoding]::Unicode.GetBytes($Directory)) }
+    finally { $hasher.Dispose() }
+    $letters = foreach ($byte in $digest[0..15]) {
+        [char](97 + ($byte -shr 4))
+        [char](97 + ($byte -band 15))
+    }
+    return -join $letters
+}
 
 function Select-ChromeProfile {
     param([object[]]$Profiles)
@@ -82,6 +103,7 @@ if (-not $NoLaunch) {
 }
 
 $destination = [IO.Path]::GetFullPath($InstallDirectory)
+if ($destination -ne [IO.Path]::GetPathRoot($destination)) { $destination = $destination.TrimEnd('\', '/') }
 $parent = Split-Path -Parent $destination
 if (-not $parent) { throw 'Choose a folder inside a drive for Cuesprig.' }
 $updating = Test-Path -LiteralPath $destination
@@ -98,6 +120,7 @@ New-Item -ItemType Directory -Path $parent -Force | Out-Null
 $scratch = Join-Path $parent ('.cuesprig-setup-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $previous = Join-Path $scratch 'previous'
+$installed = $false
 try {
     if (-not $ArchivePath) {
         Write-Host 'Downloading the latest Cuesprig release...'
@@ -105,6 +128,10 @@ try {
         $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases/latest"
         if ($release.tag_name -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Unexpected release version.' }
         $version = $release.tag_name.Substring(1)
+        if ([version]$version -lt [version]'0.3.0' -or
+            ($updating -and [version]$version -lt [version]$current.version)) {
+            throw 'GitHub is returning an older release. Please retry after the latest version is available.'
+        }
         $name = "cuesprig-chrome-$version.zip"
         $url = "https://github.com/$repository/releases/download/$($release.tag_name)/$name"
         $ArchivePath = Join-Path $scratch $name
@@ -127,16 +154,45 @@ try {
         throw 'The ZIP does not contain the expected Cuesprig extension.'
     }
 
+    # Older releases and browser-only builds have no native companion.
+    $native = $manifest.permissions -contains 'nativeMessaging'
+    if ($version -and -not $native) { throw 'The latest Windows release is missing brand session support.' }
+    if ($native) {
+        $hostName = 'com.cuesprig.sessions'
+        $hostFile = 'native\cuesprig-host.exe'
+        if ($manifest.key -or -not (Test-Path -LiteralPath (Join-Path $staging $hostFile) -PathType Leaf) -or
+            -not (Test-Path -LiteralPath (Join-Path $staging 'native\controls.js') -PathType Leaf)) {
+            throw 'The Cuesprig session helper is missing or incompatible.'
+        }
+        $origin = 'chrome-extension://' + (Get-CuesprigExtensionId $destination) + '/'
+        $hostConfig = @{
+            name = $hostName
+            description = 'Cuesprig local brand sessions'
+            type = 'stdio'
+            path = Join-Path $destination $hostFile
+            allowed_origins = @($origin)
+        } | ConvertTo-Json
+        $hostConfigFile = "native\$hostName.json"
+        [IO.File]::WriteAllText((Join-Path $staging $hostConfigFile), $hostConfig, [Text.UTF8Encoding]::new($false))
+    }
+
     if ($updating) { [IO.Directory]::Move($destination, $previous) }
-    try { [IO.Directory]::Move($staging, $destination) }
+    try {
+        [IO.Directory]::Move($staging, $destination)
+        if ($native) {
+            & $SetNativeRegistration "HKEY_CURRENT_USER\Software\Google\Chrome\NativeMessagingHosts\$hostName" (Join-Path $destination $hostConfigFile)
+        }
+        $installed = $true
+    }
     catch {
+        if (-not (Test-Path -LiteralPath $staging)) { [IO.Directory]::Move($destination, $staging) }
         if ($updating) { [IO.Directory]::Move($previous, $destination) }
         throw
     }
 } finally {
     # Keep the old files available if rollback itself failed.
     if ((Test-Path -LiteralPath $scratch) -and
-        ((Test-Path -LiteralPath $destination) -or -not (Test-Path -LiteralPath $previous))) {
+        ($installed -or -not (Test-Path -LiteralPath $previous))) {
         $cleanup = (Resolve-Path -LiteralPath $scratch).ProviderPath
         if ($cleanup -eq $scratch -and (Split-Path -Parent $cleanup) -eq $parent) {
             Remove-Item -LiteralPath $cleanup -Recurse -Force

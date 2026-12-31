@@ -18,4 +18,4 @@
 
 ## Build for submission
 
-Run `npm test` and `python scripts/package-extension.py`. Upload the resulting ZIP in `dist/` to the [Chrome Web Store developer dashboard](https://chrome.google.com/webstore/devconsole). Add the screenshot and privacy policy link. Verify the privacy declarations against the extension, then submit for review from the publisher account.
+Run `npm test` and `python scripts/package-extension.py --browser-only`. Upload the resulting `cuesprig-browser-*.zip` in `dist/` to the [Chrome Web Store developer dashboard](https://chrome.google.com/webstore/devconsole). This variant uses the current Chrome profile and excludes the Windows helper. Add the screenshot and privacy policy link. Verify the privacy declarations against the extension, then submit for review from the publisher account.

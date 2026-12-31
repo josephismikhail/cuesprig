@@ -7,7 +7,7 @@
 
 ## Install in Chrome
 
-### Windows quick setup
+### Windows quick setup for multiple brands
 
 Copy this line into Windows Terminal, PowerShell, or Command Prompt:
 
@@ -15,17 +15,21 @@ Copy this line into Windows Terminal, PowerShell, or Command Prompt:
 powershell.exe -NoProfile -STA -Command "Invoke-Expression (Invoke-RestMethod 'https://raw.githubusercontent.com/josephismikhail/cuesprig/main/install.ps1')"
 ```
 
-Choose the Chrome profile you want in the setup window and click **Continue**. The [installer](install.ps1) downloads and verifies the latest release, copies its folder path, and opens Extensions in the profile you chose. No Node.js or admin access is needed.
+Use the same command for first-time setup and updates. Choose the Chrome profile where you want your calendar and click **Continue**. The [installer](install.ps1) downloads the [latest stable release](https://github.com/josephismikhail/cuesprig/releases/latest), verifies the Windows ZIP, registers the on-demand helper, and opens Extensions in that profile. No admin access, separate browser download, developer account or subscription is needed.
+
+**Updating?** Click **Reload** on the Cuesprig card. If you’re upgrading from 0.2.x, reconnect each account once in its new brand window.
+
+**First time?** Setup copies the extension folder path for you.
 
 1. In the Chrome tab that opens, turn on **Developer mode** and click **Load unpacked**.
 2. In the folder picker, press **Alt+D**, paste the copied path, press **Enter**, then click **Select Folder**.
 3. In Cuesprig’s welcome tab, click **Open calendar**. You can pin the extension later from Chrome’s Extensions menu.
 
-To update, run the same command and click **Reload** on the Cuesprig card in Chrome.
+For offline setup, extract the entire `cuesprig-setup-*.zip` from Releases and double-click **Install Cuesprig.cmd**. The same profile picker and Chrome steps apply.
 
-### Manual installation
+### Browser-only installation (shared sign-ins)
 
-1. Download the `cuesprig-chrome-*.zip` from the repository’s **Releases** page and extract it to a folder you intend to keep.
+1. Download `cuesprig-browser-*.zip` from **Releases** and extract it to a folder you intend to keep. This build shares the current Chrome profile’s sign-ins. Use Windows quick setup for separate brand sessions.
 2. Open `chrome://extensions` in desktop Chrome.
 3. Turn on **Developer mode**, then select **Load unpacked**.
 4. Select the extracted folder that contains `manifest.json`. The welcome screen opens.
@@ -35,32 +39,27 @@ For updates, extract the new release into the same folder and click **Reload** o
 
 ### Build from source
 
-Use Node.js 20 or later. Download or clone the repository, run `npm run build` in its folder, and load `dist/cuesprig` using the same Chrome steps. For a release ZIP, run `python3 scripts/package-extension.py` after the build with Python 3.11 or later.
+Use Node.js 20 or later. Download or clone the repository, run `npm run build` in its folder, and load `dist/cuesprig` using the same Chrome steps. This development build uses shared sign-ins. To package Windows sessions, use Python 3.11+ and Go 1.22+. Run `python scripts/package-extension.py` after the build, then `./install.ps1 -ArchivePath ./dist/cuesprig-chrome-0.3.0.zip` in PowerShell. The ZIP and its generated checksum must stay together. Use `--browser-only` when packaging a standalone extension without Go.
 
 ## Connect social accounts
 
-In the brand menu, select **Edit brand**. You can also connect while creating a brand. Enter its name first. Cuesprig saves the new brand when you approve the platform access request. Click **Connect** next to YouTube, Instagram, or TikTok and approve Chrome's access request. Sign in in the platform tab. Use the Cuesprig panel in that tab to **Check account** and **Use this account**. If the panel is unavailable, return to **Edit brand** and use the same controls there. **Disconnect** replaces the connection controls after linking and removes that brand's local association. Closing an unconfirmed sign-in tab makes **Connect** available again.
+With Windows setup, each brand has a separate, persistent Chrome profile for its Instagram, TikTok and YouTube sign-ins. Choose a brand in the calendar to work with its accounts. One brand can link one account on each platform. Add another brand to use another account on the same platform.
 
-All three connections use the selected Chrome profile's browser sessions. No developer app registration, API key, or Google Cloud project is required. Detection reads account controls on the platform page and may need updating when the platform changes its layout. If detection fails, open your channel or profile in the tab Cuesprig created and check again. Live compatibility across all three platforms is still being validated.
+1. Open **Edit brand** or **Add brand**. When creating a brand, enter its name first. Connecting saves it.
+2. Click **Connect** next to a platform. Sign in directly in the new brand window. Open your profile or YouTube Studio channel there.
+3. Return to Cuesprig, click **Check account**, review the name and choose **Use this account**. The sign-in tab closes. Repeat for other platforms.
 
-The saved association records the account you confirmed. Chrome shares social login sessions between brands in the same browser profile. Switching a Cuesprig brand does not switch the platform's signed-in account. Verify the account on the platform before uploading. A Linked status records the last verification and does not guarantee that the browser session is still signed in.
+Moving from an older version? Your calendar stays in place. Connect each previously linked account once in its new brand window. Cuesprig leaves existing Chrome logins alone. Platforms can expire a session or ask for verification. **Disconnect** removes the link from Cuesprig. To sign out of a platform as well, sign out in the brand window before disconnecting.
 
-## Send a video in the background
+## Prepare and review a video
 
-In a video’s details, choose **Send to YouTube**, **Send to Instagram**, or **Send to TikTok**. Approve access to that platform in Chrome if asked. The extension opens an inactive tab and attempts to hand off the video when it finds an upload field. Progress in Cuesprig measures the handoff to the browser editor. Use **Open platform tab** when the editor needs sign-in or review. Choose **Prepare for** to open the manual upload workflow directly.
+1. Add your video and details, then choose **Schedule Post** to save the plan on the calendar.
+2. Open the video’s card. **Send to** starts a minimized brand window and checks the active account. **Prepare for** opens that window visibly so you can open an upload editor yourself.
+3. If Cuesprig cannot verify the linked account or identify a single upload field, it stops. Use **Open** to check the brand window, select the right channel or open the upload editor, then retry. Use **Fill text** when the caption editor is ready. If a platform changes its layout, you can download the video and select it manually.
+4. Check the account, video, text, date, time and time zone on the platform. Finish scheduling there and wait for its confirmation. Cuesprig’s progress tracks transfer into the editor only.
+5. Choose **Record schedule** on the calendar card to record the confirmed platform and time. Matching times share a card. If you cancel on the platform, choose **Remove record**. Close the brand window when finished to release its resources.
 
-Finish scheduling on the platform and record its confirmation in Cuesprig.
-
-## Prepare a video
-
-1. Add a video, YouTube title, description, date, and time to your calendar.
-2. Select **Schedule Post**, then open the saved video’s card. Choose **Prepare for YouTube**, **Prepare for Instagram**, or **Prepare for TikTok**.
-3. Use the tab Cuesprig opens. Each platform tab keeps its own handoff until you close it or restart Chrome. Sign in on the platform and verify the intended account. Open its upload editor.
-4. Click the pinned Cuesprig extension. Choose **Insert video** and keep the popup open until the handoff finishes. If the editor rejects the handoff, use **Download video instead** and select the downloaded file in the platform’s file picker.
-5. After the platform processes the upload, click Cuesprig again and choose **Fill title and description**. Copy buttons provide a fallback if the platform’s editor has changed.
-6. Review the content, account, date, time, and time zone in the platform. Complete scheduling there and wait for its confirmation before closing it.
-
-The companion uses Chrome’s temporary access to the tab where you click it. Upload and text controls are experimental and require verification against the live platform editors. Once the platform confirms, choose **Record confirmed schedule** in the Cuesprig toolbar popup. You can also open the calendar card and choose **Record schedule**. Pick the platform and enter the confirmed date and time. Matching times share a card, and different times appear separately. Cuesprig labels this as a schedule you recorded. Use **Remove record** if you cancel it on the platform.
+The browser-only build uses the selected Chrome profile’s current sign-ins. Grant site access when connecting. Check and confirm the account in the platform tab or in **Edit brand**. Switch accounts on the site yourself before changing brands. Use **Prepare for** and the pinned Cuesprig popup to insert the video and fill text. Both builds check the account before attaching a video or filling text. Detection depends on the platform’s account controls and may need updates as sites change. Live editor compatibility is still being validated.
 
 ## Calendar
 
@@ -82,7 +81,7 @@ The development server and installed extension have separate browser storage. To
 
 ## Privacy and storage
 
-Videos, brand pictures, titles, and descriptions are stored in IndexedDB in your Chrome profile. The extension sends a selected video and text to a platform only when you activate its transfer controls. Authentication happens on the platform itself using your normal browser session.
+Videos, brand pictures, titles, and descriptions are stored in IndexedDB in your Chrome profile. The extension sends a selected video and text to a platform only when you activate its transfer controls. Authentication happens on the platform itself. Windows stores separate Chrome data in `%LOCALAPPDATA%\Cuesprig\Sessions`. Only brands with open platform windows need a separate Chrome process. The helper communicates through private pipes, with no listening port or always-on service.
 
 There are no analytics or bundled credentials. Clearing extension storage or uninstalling it deletes its local data. Keep original video files separately. The optional phone calendar uses your own HTTPS server and separate read and write keys.
 
@@ -139,3 +138,7 @@ This release is under active development. Remaining work includes live browser v
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for pull requests, tests, and repository maintenance. Keep account identifiers, private media, and exports out of issue reports and commits.
+
+### Instagram collaborators
+
+When the posting brand has Instagram connected, the post editor shows **Add collaborator** beside the Instagram logo. Enter a username or click a previously used username. Recent usernames are remembered on this device separately for each brand; selected collaborators are saved with the post and included in calendar backups. Switching the posting brand clears the selection. These are planning selections: Cuesprig does not send collaboration invitations automatically. Confirm invitations in Instagram before publishing.

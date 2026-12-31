@@ -15,6 +15,7 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+      - run: python3 scripts/package-extension.py --browser-only
       - uses: actions/upload-artifact@v7
         with:
           name: cuesprig-chrome-extension
@@ -26,7 +27,19 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
       - run: npm run build
+      - name: Test isolated Chrome profiles and local editor
+        working-directory: native
+        run: |
+          $env:CUESPRIG_TEST_CHROME = (Get-Command chrome.exe -ErrorAction SilentlyContinue).Source
+          if (-not $env:CUESPRIG_TEST_CHROME) {
+            $env:CUESPRIG_TEST_CHROME = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+          }
+          go test -v ./...
       - run: python scripts/package-extension.py
       - shell: powershell
         run: |

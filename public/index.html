@@ -142,6 +142,10 @@
         <div class="details-column">
           <div class="field"><div class="label-row"><label for="post-title">YouTube Title</label><span id="title-count">0 / 100</span></div><input id="post-title" placeholder="Give your video a title" maxlength="100" required autocomplete="off"></div>
           <div class="field description-field"><label for="post-description">Description</label><textarea id="post-description" placeholder="What's the story behind this video?"></textarea></div>
+          <section id="instagram-collaborators" hidden aria-label="Instagram collaborators">
+            <div class="collaborator-heading"><img src="/instagram.svg" alt="Instagram" width="20" height="20"><button type="button" class="text-button" id="add-collaborator">Add collaborator</button><div id="collaborator-selected"></div></div>
+            <div id="collaborator-picker" hidden><div class="collaborator-entry"><label class="sr-only" for="collaborator-input">Instagram username</label><input id="collaborator-input" placeholder="@username" maxlength="31" autocomplete="off"><button type="button" class="picture-button" id="confirm-collaborator">Add</button></div><div id="collaborator-recent" aria-label="Previous collaborators"></div><p id="collaborator-error" role="alert"></p><small>Saved with this post. Confirm collaboration invites in Instagram.</small></div>
+          </section>
           <div class="date-fields"><div class="field"><label for="post-date">Date</label><input type="date" id="post-date" required></div><div class="field"><label for="post-time">Time</label><input type="time" id="post-time" required value="17:00"></div></div>
           <p class="form-error" id="form-error" role="alert" hidden></p>
         </div>

@@ -1,14 +1,16 @@
 import { transferVideo } from './transfer-video.js';
+import { isolated } from './app/brand-sessions.js';
 import { downloadVideo } from './app/download-video.js';
 import { readHandoff } from './app/handoffs.js';
 import { readWorkspace } from './app/storage.js';
-import { platforms, isTransferTab, fillTextFields } from './platforms.js';
+import { platforms, isTransferTab } from './platforms.js';
+import { verifiedTransfer } from './verify-transfer.js';
 
 const status = document.getElementById('status');
 let post;
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const pending = await readHandoff(chrome, tab?.id);
-if (pending && isTransferTab(pending, tab)) {
+if (!isolated && pending && isTransferTab(pending, tab)) {
   const workspace = await readWorkspace();
   post = workspace.posts.find(item => item.id === pending.id);
 }
@@ -41,14 +43,13 @@ async function onPlatform(action) {
     status.textContent = 'Use the tab opened by Prepare for this platform, then click Cuesprig again.';
     return;
   }
-  try { await action(); }
+  try { await action(verifiedTransfer(chrome, post, pending.platform, tab.id)); }
   catch (error) { status.textContent = `Could not complete this step. ${error.message}`; }
 }
 
-document.getElementById('fill-text').addEventListener('click', () => onPlatform(async () => {
-  const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: fillTextFields,
-    args: [{ title: post.title, description: post.description, platform: pending.platform }] });
-  status.textContent = result.result.length ? `Filled ${result.result.join(' and ')}. Review the text before scheduling.` : 'Open the title/caption editor first. You can also copy the text below.';
+document.getElementById('fill-text').addEventListener('click', () => onPlatform(async destination => {
+  const fields = await destination.fillText();
+  status.textContent = fields.length ? `Filled ${fields.join(' and ')}. Review the text before scheduling.` : 'Open the title/caption editor first. You can also copy the text below.';
 }));
 
 for (const field of ['title', 'description']) {
@@ -62,14 +63,10 @@ document.getElementById('download-video').addEventListener('click', () => {
   if (post?.video) downloadVideo(post.video);
 });
 
-document.getElementById('upload-video').addEventListener('click', () => onPlatform(async () => {
+document.getElementById('upload-video').addEventListener('click', () => onPlatform(async destination => {
   const button = document.getElementById('upload-video'); button.disabled = true;
   try {
-    const inject = async (func, ...args) => {
-      const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args });
-      return result?.result;
-    };
-    await transferVideo(inject, post.video, percent => {
+    await transferVideo(destination, post.video, percent => {
       status.textContent = `Preparing video ${percent}%`;
     });
     status.textContent = 'Video handed to the platform. Wait for its upload to finish, then review the account and schedule.';

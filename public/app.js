@@ -1,4 +1,5 @@
 import { openConnection, checkConnection, connectionKey } from './connections.js';
+import { isolated, linkedAccount, sessionKey, brandAction } from './brand-sessions.js';
 import { readViewState, saveViewState, saveViewFile, readViewFile } from './view-state.js';
 import { downloadVideo } from './download-video.js';
 import { prepareHandoff } from './handoffs.js';
@@ -19,6 +20,9 @@ let file = null;
 let objectUrl = null;
 let editingId = null;
 let postingBrandId = null;
+let collaborators = [];
+let collaboratorRender = 0;
+let instagramConnected = false;
 let thumbnail = null;
 let thumbnailRequest = 0;
 let saving = false;
@@ -233,6 +237,58 @@ function postCard(post) {
   return card;
 }
 
+function brandControls(post, platform, name) {
+  const row = document.createElement('div'); row.className = 'platform-actions';
+  const key = sessionKey(post.brandId, platform);
+  const link = connectionKey(post.brandId, platform);
+  row.dataset.brandWindow = key;
+  const status = document.createElement('span'); status.setAttribute('role', 'status');
+  let pending = false;
+  function button(action, label) {
+    const item = document.createElement('button');
+    item.type = 'button'; item.className = 'today-button'; item.textContent = label;
+    item.onclick = async () => {
+      if (pending) return;
+      pending = true;
+      for (const control of row.querySelectorAll('button')) control.disabled = true;
+      status.textContent = 'Opening ' + name + '…';
+      let problem;
+      try { await brandAction(action, post.brandId, platform, post.id); }
+      catch (error) { problem = error.message; }
+      finally {
+        pending = false;
+        await row.refresh();
+        if (problem) status.textContent = problem;
+      }
+    };
+    row.append(item);
+    return item;
+  }
+  const prepare = button('prepare', 'Prepare for ' + name);
+  const send = button('send', 'Send to ' + name);
+  const focus = button('focus', 'Open ' + name);
+  const fill = button('fill', 'Fill text');
+  row.append(status);
+  row.hidden = true;
+  let version = 0;
+  row.refresh = async () => {
+    const render = ++version;
+    const [links, windows] = await Promise.all([chrome.storage.local.get(link), chrome.storage.session.get(key)]);
+    if (version !== render) return;
+    const account = linkedAccount(links[link]);
+    const current = windows[key];
+    const here = current?.id === post.id;
+    row.hidden = !account;
+    prepare.hidden = here;
+    focus.hidden = fill.hidden = !here;
+    send.hidden = !post.video || Boolean(post.schedules?.[platform]) || Boolean(here && current.transferred);
+    for (const control of row.querySelectorAll('button')) control.disabled = pending || Boolean(current?.running);
+    status.textContent = (here && current.message) || account?.name || '';
+  };
+  row.refresh();
+  return row;
+}
+
 function backgroundUploadControls(id, platform, name, url) {
   const row = document.createElement('div'); row.className = 'platform-actions';
   row.dataset.uploadJob = `send:${id}:${platform}`;
@@ -272,6 +328,12 @@ function backgroundUploadControls(id, platform, name, url) {
 
 if (globalThis.chrome?.runtime?.id) {
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (isolated) {
+      for (const row of document.querySelectorAll('[data-brand-window]')) {
+        if (changes[row.dataset.brandWindow] || area === 'local') row.refresh();
+      }
+      return;
+    }
     if (area !== 'session') return;
     for (const row of document.querySelectorAll('[data-upload-job]')) {
       const change = changes[row.dataset.uploadJob];
@@ -313,10 +375,14 @@ function openDayPosts(date, selectedId = null) {
     }
     if (globalThis.chrome?.runtime?.id) {
       for (const [platform, { name, url }] of Object.entries(platforms)) {
+        if (isolated) {
+          content.append(brandControls(original, platform, name));
+          continue;
+        }
         const prepare = document.createElement('button'); prepare.className = 'today-button'; prepare.textContent = `Prepare for ${name}`;
         prepare.addEventListener('click', async () => {
           try {
-            await prepareHandoff(chrome, post.id, platform, url);
+            await prepareHandoff(chrome, post.id, platform, url, { brandId: post.brandId });
           } catch { showToast('Could not open the platform. Try again.'); }
         });
         actions.append(prepare);
@@ -516,11 +582,14 @@ function showError(message) { $('form-error').textContent = message; $('form-err
 function titleCounter() { $('title-count').textContent = `${$('post-title').value.length} / 100`; }
 function openComposer(date = dayKey(today), post = null, time = '17:00') {
   if (!activeBrandId) { showToast('Your workspace is still loading.'); return; }
+  collaborators = [...(post?.instagramCollaborators || [])];
   postingBrandId = post?.brandId || activeBrandId;
   renderPostingBrand();
   thumbnail = post?.thumbnail || null;
   renderThumbnail();
   $('capture-thumbnail').disabled = true;
+  $('collaborator-picker').hidden = true;
+  $('collaborator-error').textContent = '';
   $('post-form').reset(); clearPreview(); file = null;
   if (!restoringView) saveViewFile(null).catch(() => {});
   editingId = post?.id || null;
@@ -580,7 +649,7 @@ $('post-form').addEventListener('submit', async (event) => {
   if (!$('post-title').value.trim()) { showError('Give your video a title.'); $('post-title').focus(); return; }
   saving = true; $('save-post').disabled = true;
   const previous = posts.find(item => item.id === editingId);
-  const changes = { id: editingId || crypto.randomUUID(), brandId: postingBrandId, thumbnail, title: $('post-title').value.trim(), description: $('post-description').value, date: $('post-date').value, time: $('post-time').value, video: file };
+  const changes = { id: editingId || crypto.randomUUID(), brandId: postingBrandId, instagramCollaborators: [...collaborators], thumbnail, title: $('post-title').value.trim(), description: $('post-description').value, date: $('post-date').value, time: $('post-time').value, video: file };
   try {
     const post = previous ? await updatePost(previous.id, current => ({ ...current, ...changes })) : changes;
     if (!previous) await storePost(post);
@@ -666,7 +735,7 @@ function captureView() {
   saveViewState({ date: focusDate.toISOString(), view, fields,
     dialogs: [...document.querySelectorAll('dialog[open]')].map(dialog => dialog.id),
     popovers: [...document.querySelectorAll(':popover-open')].map(menu => menu.id),
-    postingBrandId, thumbnail, editingId, editingBrandId, brandPicture, dayPostsDate, dayPostsSelection, recordingPostId,
+    postingBrandId, collaborators, collaboratorPickerOpen: !$('collaborator-picker').hidden, thumbnail, editingId, editingBrandId, brandPicture, dayPostsDate, dayPostsSelection, recordingPostId,
     photo: $('enlarged-brand-photo').getAttribute('src'), photoAlt: $('enlarged-brand-photo').alt,
     weekScroll: $('week-scroll').scrollTop,
     scroll: [...document.querySelectorAll('dialog[open]')].map(dialog => [dialog.id, dialog.scrollTop]),
@@ -682,6 +751,8 @@ async function restoreView() {
     const savedFile = await readViewFile().catch(() => null);
     if (savedFile) attachFile(savedFile);
     postingBrandId = brands.some(brand => brand.id === savedView.postingBrandId) ? savedView.postingBrandId : postingBrandId;
+    collaborators = savedView.collaborators || [];
+    $('collaborator-picker').hidden = !savedView.collaboratorPickerOpen;
     renderPostingBrand();
     thumbnail = savedView.thumbnail || null; renderThumbnail();
   }
@@ -731,18 +802,22 @@ async function renderConnections() {
   const brandId = editingBrandId;
   const render = ++connectionRender;
   const canConnect = Boolean(browser?.runtime?.id);
-  $('brand-connect-note').textContent = canConnect && !brandId
+  $('brand-connect-note').textContent = isolated
+    ? (brandId ? '' : 'Connecting saves this brand. ') + 'Use this brand’s separate Chrome window to sign in, then return here to check the account.'
+    : canConnect && !brandId
     ? 'Connecting saves this brand first. Then sign in and check the account.'
     : 'Sign in, then check the account to link it to this brand.';
   await Promise.all(Object.keys(platforms).map(async platform => {
     const key = connectionKey(brandId, platform);
     const connection = canConnect && brandId ? (await browser.storage.local.get(key))[key] : null;
-    const linked = connection?.state === 'connected' && connection.account;
-    const tab = !linked && Number.isInteger(connection?.tabId)
+    const linked = linkedAccount(connection);
+    const windowKey = sessionKey(brandId, platform);
+    const opened = isolated && brandId ? (await browser.storage.session.get(windowKey))[windowKey] : null;
+    const tab = !isolated && !linked && Number.isInteger(connection?.tabId)
       ? await browser.tabs.get(connection.tabId).catch(() => null) : null;
     if (render !== connectionRender || brandId !== editingBrandId) return;
-    const detected = tab && connection.state === 'detected' && connection.account;
-    const action = linked ? 'disconnect' : detected ? 'confirm' : tab ? 'check' : 'connect';
+    const detected = isolated ? opened?.candidate : tab && connection.state === 'detected' && connection.account;
+    const action = linked ? 'disconnect' : detected ? 'confirm' : tab || opened?.linking ? 'check' : 'connect';
     for (const name of ['connect', 'check', 'confirm', 'disconnect']) {
       const button = document.querySelector(`[data-${name}="${platform}"]`);
       button.hidden = name !== action;
@@ -751,7 +826,8 @@ async function renderConnections() {
     $('account-status-' + platform).textContent = !canConnect ? 'Open the Chrome extension to connect'
       : linked ? `${linked.name} · Linked`
       : detected ? `${detected.name} · Confirm this account`
-      : tab ? 'Finish signing in, then check your account' : 'Not connected';
+      : tab || opened?.linking ? 'Finish signing in, then check your account'
+      : connection?.account ? connection.account.name + ' · Sign in again' : 'Not connected';
   }));
 }
 for (const button of document.querySelectorAll('[data-connect], [data-check], [data-confirm], [data-disconnect]')) {
@@ -768,7 +844,16 @@ for (const button of document.querySelectorAll('[data-connect], [data-check], [d
     button.disabled = true;
     try {
       const key = connectionKey(brandId, platform);
-      if (button.dataset.connect || button.dataset.check) {
+      if (isolated) {
+        if (newBrand) {
+          await persistBrand(newBrand);
+          brandId = editingBrandId = newBrand.id;
+          $('brand-editor-title').textContent = 'Edit brand';
+          $('save-brand').textContent = 'Save brand';
+        }
+        const action = ['connect','check','confirm','disconnect'].find(name => button.dataset[name]);
+        await brandAction(action, brandId, platform);
+      } else if (button.dataset.connect || button.dataset.check) {
         if (button.dataset.connect) {
           const origins = [new URL(platforms[platform].url).origin + '/*'];
           if (!await chrome.permissions.request({ origins })) throw new Error('Allow platform access to connect this account.');
@@ -804,6 +889,10 @@ window.addEventListener('focus', refreshOpenConnections);
 if (globalThis.chrome?.runtime?.id) {
   chrome.tabs.onRemoved.addListener(refreshOpenConnections);
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (isolated && area === 'session' && Object.keys(changes).some(key => key.startsWith('brand-window:' + editingBrandId + ':'))) {
+      refreshOpenConnections();
+    }
+    if (area === 'local' && changes[connectionKey(postingBrandId, 'instagram')]) renderCollaborators();
     if (area === 'local' && Object.keys(changes).some(key => key.startsWith(`connection:${editingBrandId}:`))) {
       refreshOpenConnections();
     }
@@ -819,8 +908,11 @@ function renderPostingBrand() {
   select.value = brand.id;
   select.hidden = brands.length < 2;
   $('composer-brand').hidden = brands.length > 1;
+  renderCollaborators();
 }
 $('composer-brand-select').addEventListener('change', () => {
+  collaborators = [];
+  $('collaborator-input').value = '';
   postingBrandId = $('composer-brand-select').value;
   renderPostingBrand();
 });
@@ -867,3 +959,49 @@ $('capture-thumbnail').addEventListener('click', () => {
     thumbnail = canvas.toDataURL('image/jpeg', .9); renderThumbnail(); captureView();
   } catch { showError('Could not capture this frame. Try uploading a thumbnail.'); }
 });
+
+function collaboratorHistory() {
+  try {
+    const values = JSON.parse(localStorage.getItem(`cuesprig:collaborators:${postingBrandId}`) || '[]');
+    return Array.isArray(values) ? values.filter(value => typeof value === 'string').slice(0, 50) : [];
+  } catch { return []; }
+}
+async function renderCollaborators() {
+  const request = ++collaboratorRender;
+  const brandId = postingBrandId;
+  const key = connectionKey(brandId, 'instagram');
+  const connection = globalThis.chrome?.runtime?.id ? (await chrome.storage.local.get(key).catch(() => ({})))[key] : null;
+  if (request !== collaboratorRender || brandId !== postingBrandId) return;
+  instagramConnected = Boolean(linkedAccount(connection));
+  $('instagram-collaborators').hidden = !instagramConnected;
+  const selected = $('collaborator-selected'); selected.replaceChildren();
+  for (const username of collaborators) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'collaborator-chip';
+    button.textContent = `@${username} ×`; button.setAttribute('aria-label', `Remove collaborator @${username}`);
+    button.onclick = () => { collaborators = collaborators.filter(item => item !== username); renderCollaborators(); captureView(); };
+    selected.append(button);
+  }
+  const recent = $('collaborator-recent'); recent.replaceChildren();
+  const query = $('collaborator-input').value.trim().replace(/^@/, '').toLowerCase();
+  for (const username of collaboratorHistory().filter(item => !collaborators.includes(item) && item.includes(query))) {
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'collaborator-chip';
+    button.textContent = `@${username}`; button.setAttribute('aria-label', `Add collaborator @${username}`);
+    button.onclick = () => addCollaborator(username); recent.append(button);
+  }
+}
+function addCollaborator(value) {
+  if (!instagramConnected) return;
+  const username = value.trim().replace(/^@/, '').toLowerCase();
+  if (!/^[a-z0-9_](?:[a-z0-9_.]{0,28}[a-z0-9_])?$/.test(username) || username.includes('..')) {
+    $('collaborator-error').textContent = 'Enter an Instagram username, not a profile link.'; return;
+  }
+  $('collaborator-error').textContent = '';
+  if (!collaborators.includes(username)) collaborators.push(username);
+  try { localStorage.setItem(`cuesprig:collaborators:${postingBrandId}`, JSON.stringify([username, ...collaboratorHistory().filter(item => item !== username)].slice(0, 50))); }
+  catch { showToast('Could not remember this username on this device.'); }
+  $('collaborator-input').value = ''; renderCollaborators(); captureView();
+}
+$('add-collaborator').onclick = () => { $('collaborator-picker').hidden = !$('collaborator-picker').hidden; if (!$('collaborator-picker').hidden) $('collaborator-input').focus(); };
+$('confirm-collaborator').onclick = () => addCollaborator($('collaborator-input').value);
+$('collaborator-input').addEventListener('input', renderCollaborators);
+$('collaborator-input').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); addCollaborator(event.target.value); } });

@@ -36,3 +36,10 @@ test('backup preserves a selected thumbnail', async () => {
   const result = await decodeBackup(encodeBackup(data));
   assert.equal(result.posts[0].thumbnail, thumbnail);
 });
+
+test('backup preserves Instagram collaborators and rejects invalid values', async () => {
+  const data = { ...workspace, posts: workspace.posts.map(post => ({ ...post, instagramCollaborators: ['example.person'] })) };
+  assert.deepEqual((await decodeBackup(encodeBackup(data))).posts[0].instagramCollaborators, ['example.person']);
+  data.posts[0].instagramCollaborators = ['https://instagram.com/example'];
+  await assert.rejects(decodeBackup(encodeBackup(data)));
+});
